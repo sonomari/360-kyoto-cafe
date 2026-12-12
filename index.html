@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>京都・町家カフェの季節｜360度</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: "Yu Gothic UI", "Meiryo", sans-serif; }
+  #view { position: fixed; inset: 0; cursor: grab; touch-action: none; }
+  #view.dragging { cursor: grabbing; }
+  #title { position: fixed; top: 16px; left: 16px; color: #fff; background: rgba(0,0,0,.5); padding: 8px 14px; border-radius: 10px; font-size: 16px; pointer-events: none; }
+  #eras { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; background: rgba(0,0,0,.5); padding: 6px; border-radius: 999px; }
+  #eras button { font: inherit; font-size: 15px; color: #fff; background: transparent; border: 0; border-radius: 999px; padding: 8px 18px; cursor: pointer; line-height: 1.2; }
+  #eras button small { display: block; font-size: 11px; opacity: .75; }
+  #eras button:hover { background: rgba(255,255,255,.15); }
+  #eras button.on { background: #f5c242; color: #222; font-weight: bold; }
+  #big { position: fixed; top: 42%; left: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 56px; font-weight: bold; text-shadow: 0 2px 16px rgba(0,0,0,.8); pointer-events: none; opacity: 0; transition: opacity .6s; text-align: center; }
+  #big small { display: block; font-size: 22px; font-weight: normal; margin-top: 6px; }
+  #hint { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.55); padding: 8px 16px; border-radius: 999px; font-size: 14px; pointer-events: none; transition: opacity 1s; white-space: nowrap; }
+  #bar { position: fixed; bottom: 16px; left: 16px; display: flex; gap: 8px; }
+  #bar button { font: inherit; font-size: 14px; color: #fff; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 8px 16px; cursor: pointer; }
+  #bar button:hover { background: rgba(255,255,255,.2); }
+  #mini { position: fixed; right: 16px; bottom: 16px; width: 240px; border: 2px solid rgba(255,255,255,.7); border-radius: 6px; overflow: hidden; cursor: crosshair; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  #mini img { display: block; width: 100%; }
+  #mark { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #ff4d4d; border-radius: 50%; pointer-events: none; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #fff; text-align: center; padding: 24px; line-height: 1.8; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="title">🏮 京都・町家カフェの季節</div>
+<div id="eras"></div>
+<div id="big"></div>
+<div id="hint">ボタンで季節を切り替え（← → キーでも）／ドラッグ：見回す／ホイール：拡大・縮小</div>
+<div id="bar">
+  <button id="btnAuto">⏸ 自動回転を止める</button>
+  <button id="btnFull">⛶ 全画面</button>
+</div>
+<div id="mini" title="クリックした方向を向きます"><img id="miniImg" alt=""><div id="mark"></div></div>
+<div id="err">このブラウザでは360度表示ができませんでした。<br>Chrome か Edge で開いてみてください。</div>
+
+<!-- 画像は別ファイル（同じフォルダの season_*.js）に入っています -->
+<script src="season_spring.js"></script>
+<script src="season_summer.js"></script>
+<script src="season_autumn.js"></script>
+<script src="season_winter.js"></script>
+<script>
+const ERAS = [
+  { key: 'spring', name: '🌸 春', when: '桜の朝' },
+  { key: 'summer', name: '🏮 夏', when: '夏祭りの夜' },
+  { key: 'autumn', name: '🍁 秋', when: '紅葉の中庭' },
+  { key: 'winter', name: '❄️ 冬', when: '雪の朝' },
+];
+
+(function () {
+  const canvas = document.getElementById('view');
+  const gl = canvas.getContext('webgl');
+  if (!gl) { document.getElementById('err').style.display = 'flex'; return; }
+
+  // 2枚の画像（今の時代と次の時代）を重ねて、ふわっと切り替える
+  const vs = `attribute vec2 p; varying vec2 uv; void main(){ uv=p; gl_Position=vec4(p,0.,1.); }`;
+  const fs = `precision highp float;
+    varying vec2 uv;
+    uniform sampler2D texA, texB;
+    uniform float yaw, pitch, fov, aspect, mixAB;
+    const float PI = 3.14159265359;
+    void main(){
+      float t = tan(fov*0.5);
+      vec3 d = normalize(vec3(uv.x*t*aspect, uv.y*t, -1.0));
+      float cp = cos(pitch), sp = sin(pitch);
+      d = vec3(d.x, d.y*cp + d.z*sp, -d.y*sp + d.z*cp);
+      float cy = cos(yaw), sy = sin(yaw);
+      d = vec3(d.x*cy - d.z*sy, d.y, d.x*sy + d.z*cy);
+      float lon = atan(d.x, -d.z);
+      float lat = asin(clamp(d.y, -1.0, 1.0));
+      vec2 st = vec2(lon/(2.0*PI) + 0.5, clamp(0.5 - lat/PI, 0.001, 0.999));
+      gl_FragColor = vec4(mix(texture2D(texA, st).rgb, texture2D(texB, st).rgb, mixAB), 1.0);
+    }`;
+  function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = n => gl.getUniformLocation(prog, n);
+  const uYaw = U('yaw'), uPitch = U('pitch'), uFov = U('fov'), uAspect = U('aspect'), uMix = U('mixAB');
+  gl.uniform1i(U('texA'), 0); gl.uniform1i(U('texB'), 1);
+
+  let yaw = 0, pitch = 0, fov = 80 * Math.PI / 180;
+  let auto = true, dragging = false, lastX = 0, lastY = 0, lastTime = performance.now();
+  const MAX_PITCH = 89 * Math.PI / 180;
+
+  // 時代ごとの画像を読み込んで、絵の具（テクスチャ）にしておく
+  const textures = {}, images = {};
+  ERAS.forEach(e => {
+    const img = new Image();
+    img.onload = () => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+      textures[e.key] = tex;
+    };
+    img.src = (window.ERA_DATA || {})[e.key] || '';
+    images[e.key] = img;
+  });
+
+  let cur = 'autumn', prev = 'autumn', mixT = 1;
+  const erasBox = document.getElementById('eras'), big = document.getElementById('big');
+  const miniImg = document.getElementById('miniImg');
+  let bigTimer = null;
+  ERAS.forEach((e, i) => {
+    const b = document.createElement('button');
+    b.innerHTML = e.name + '<small>' + e.when + '</small>';
+    b.dataset.key = e.key;
+    b.onclick = () => goEra(e.key);
+    erasBox.appendChild(b);
+  });
+  function goEra(key) {
+    if (key === cur && mixT >= 1) { showBig(key); return; }
+    prev = cur; cur = key; mixT = 0;
+    [...erasBox.children].forEach(b => b.classList.toggle('on', b.dataset.key === key));
+    miniImg.src = images[key].src;
+    showBig(key); hideHint();
+  }
+  function showBig(key) {
+    const e = ERAS.find(x => x.key === key);
+    big.innerHTML = e.name + '<small>' + e.when + '</small>';
+    big.style.opacity = 1;
+    clearTimeout(bigTimer); bigTimer = setTimeout(() => big.style.opacity = 0, 1600);
+  }
+  [...erasBox.children].forEach(b => b.classList.toggle('on', b.dataset.key === cur));
+  miniImg.src = images[cur].src;
+
+  addEventListener('keydown', e => {
+    const i = ERAS.findIndex(x => x.key === cur);
+    if (e.key === 'ArrowRight' && i < ERAS.length - 1) goEra(ERAS[i + 1].key);
+    if (e.key === 'ArrowLeft' && i > 0) goEra(ERAS[i - 1].key);
+  });
+
+  const mini = document.getElementById('mini'), mark = document.getElementById('mark');
+  mini.addEventListener('click', e => {
+    const r = mini.getBoundingClientRect();
+    const u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height;
+    yaw = (u - 0.5) * 2 * Math.PI;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, (0.5 - v) * Math.PI));
+    stopAuto(); hideHint();
+  });
+
+  function resize() {
+    const r = window.devicePixelRatio || 1;
+    canvas.width = innerWidth * r; canvas.height = innerHeight * r;
+    canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  addEventListener('resize', resize); resize();
+
+  function frame(now) {
+    const dt = Math.min(now - lastTime, 100) / 1000; lastTime = now;
+    if (auto && !dragging) yaw += dt * 0.12;
+    if (mixT < 1) mixT = Math.min(1, mixT + dt / 1.2);
+    const A = textures[prev] || textures[cur], B = textures[cur] || A;
+    if (A && B) {
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, B);
+      const s = mixT * mixT * (3 - 2 * mixT);
+      gl.uniform1f(uMix, s);
+      gl.uniform1f(uYaw, yaw); gl.uniform1f(uPitch, -pitch);
+      gl.uniform1f(uFov, fov); gl.uniform1f(uAspect, canvas.width / canvas.height);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    let u = (yaw / (2 * Math.PI) + 0.5) % 1; if (u < 0) u += 1;
+    mark.style.left = (u * 100) + '%'; mark.style.top = ((0.5 - pitch / Math.PI) * 100) + '%';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  const hint = document.getElementById('hint');
+  function hideHint() { hint.style.opacity = 0; }
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    canvas.classList.add('dragging'); canvas.setPointerCapture(e.pointerId); hideHint();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const k = fov / innerHeight;
+    yaw -= (e.clientX - lastX) * k;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch + (e.clientY - lastY) * k));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  const end = () => { dragging = false; canvas.classList.remove('dragging'); };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    fov = Math.max(30, Math.min(110, fov * 180 / Math.PI + e.deltaY * 0.05)) * Math.PI / 180;
+    hideHint();
+  }, { passive: false });
+
+  const btnAuto = document.getElementById('btnAuto');
+  function stopAuto() { auto = false; btnAuto.textContent = '▶ 自動回転する'; }
+  btnAuto.onclick = () => { if (auto) stopAuto(); else { auto = true; btnAuto.textContent = '⏸ 自動回転を止める'; } };
+  document.getElementById('btnFull').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
+  };
+})();
+</script>
+</body>
+</html>
